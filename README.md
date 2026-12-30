@@ -7,7 +7,7 @@
 
 - Репозиторий: <https://github.com/Nucoka/opencode-wordmark>
 - Релизы: <https://github.com/Nucoka/opencode-wordmark/releases>
-- Скачать готовый плагин: [opencode-wordmark-v0.1.0.zip](https://github.com/Nucoka/opencode-wordmark/releases/download/v0.1.0/opencode-wordmark-v0.1.0.zip)
+- Скачать готовый плагин: [opencode-wordmark-v0.2.0.zip](https://github.com/Nucoka/opencode-wordmark/releases/download/v0.2.0/opencode-wordmark-v0.2.0.zip)
 
 _An OpenCode Desktop plugin that puts your own picture in place of the new-session `opencode` wordmark, drawn by a WGSL content shader._
 
@@ -16,6 +16,9 @@ _An OpenCode Desktop plugin that puts your own picture in place of the new-sessi
 - 🖼️ Любая картинка вместо логотипа: JPG, PNG, BMP и GIF (включая анимированные)
 - 🎛️ Страница настроек плагина в OpenCode: включить/выключить, выбор картинки системным диалогом, предпросмотр
 - ✂️ Три режима вписывания: «Заполнить» (cover, с обрезкой краёв), «Вместить» (contain, целиком) и «Растянуть» (stretch)
+- 🔍 Подгонка картинки: масштаб 50–250%, сдвиг влево/вправо и вверх/вниз, прозрачность 10–100% и скругление углов рамки (0–48 pt) — всё в настройках плагина, превью сразу показывает результат
+- 🧩 Пресеты раскладки в один клик: «Боковые + панель», «Боковые без панели», «Верхние вкладки» — вместо ручной настройки четырёх параметров геометрии
+- ⚡ Картинка появляется на экране новой сессии сразу и без моргания: плагин ждёт готовности декодирования картинки, обновляет геометрию через живые GPU-юниформы и не перезагружает картинку при обычном возврате фокуса в окно
 - 🌑 Прозрачность PNG сохраняется; большие картинки уменьшаются до 2048 px по длинной стороне, EXIF-ориентация учитывается, непрозрачные перекодируются в JPEG
 - ▶️ Анимированные GIF проигрываются как анимация
 - 📐 Геометрия подгоняется под раскладку приложения: боковые/верхние вкладки, открытая боковая панель и её ширина, отступ слота `window.top`, нижняя панель отладки; в узком окне (< 768 pt) плагин отключается и остаётся стандартный логотип
@@ -29,7 +32,7 @@ _An OpenCode Desktop plugin that puts your own picture in place of the new-sessi
 
 ## Установка
 
-1. Скачай [opencode-wordmark-v0.1.0.zip](https://github.com/Nucoka/opencode-wordmark/releases/download/v0.1.0/opencode-wordmark-v0.1.0.zip) или клонируй репозиторий:
+1. Скачай [opencode-wordmark-v0.2.0.zip](https://github.com/Nucoka/opencode-wordmark/releases/download/v0.2.0/opencode-wordmark-v0.2.0.zip) или клонируй репозиторий:
 
    ```bash
    git clone https://github.com/Nucoka/opencode-wordmark.git
@@ -64,7 +67,7 @@ opencode-wordmark/
 ├── package-lock.json
 ├── tsconfig.json         # конфиг для тестов
 ├── gui/
-│   ├── plugin.toml       # манифест плагина (id opencode-wordmark, версия 0.1.0, contract 1.23)
+│   ├── plugin.toml       # манифест плагина (id opencode-wordmark, версия 0.2.0, contract 1.23)
 │   ├── init.ts           # страница настроек, выбор картинки, загрузка шейдера
 │   ├── wordmark.ts       # настройки, геометрия страницы, PowerShell-импорт картинок
 │   └── wordmark.wgsl     # WGSL-шейдер: картинка вместо вордмарка

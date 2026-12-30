@@ -19,6 +19,14 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let panelMb = clamp(rune_param(3u), 0.0, 64.0);
     let fit = i32(round(rune_param(4u)));
     let dbg = rune_param(5u);
+    // Picture tuning (slots 6..10). Guarded: a host that only fills 0..5 reads 0 here,
+    // which must mean the defaults (zoom 1, no shift, opaque, square corners).
+    let zoomRaw = rune_param(6u);
+    let zoomF = select(1.0, zoomRaw, zoomRaw > 0.01);
+    let shift = vec2<f32>(rune_param(7u), rune_param(8u));
+    let opRaw = rune_param(9u);
+    let opacityF = select(1.0, clamp(opRaw, 0.0, 1.0), opRaw > 0.001);
+    let rad = rune_param(10u);
     let panelW = W - mainX - 2.0 * insetX;
     let panelH = H - chromeTop - panelMb - dbg * 28.0;
     if (panelW < 200.0 || panelH < 120.0) {
@@ -58,17 +66,29 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
                 if (wide) { scale.y = ratio; } else { scale.x = ratio; }
             }
         }
-        let t = (q - 0.5) / scale + 0.5;
+        let t = (q - 0.5 - shift) / (scale * zoomF) + 0.5;
         if (t.x >= 0.0 && t.x <= 1.0 && t.y >= 0.0 && t.y <= 1.0) {
             img = rune_tex0_srgb(t);
         }
     }
-    let ia = clamp(img.a, 0.0, 1.0);
+    let ia = clamp(img.a, 0.0, 1.0) * opacityF;
     let ba = clamp(bg.a, 0.0, 1.0);
     let oa = ia + ba * (1.0 - ia);
     var orgb = vec3<f32>(0.0);
     if (oa > 0.0001) {
         orgb = (img.rgb * ia + bg.rgb * ba * (1.0 - ia)) / oa;
     }
-    return rune_from_srgb(vec4<f32>(orgb, oa));
+    let composed = rune_from_srgb(vec4<f32>(orgb, oa));
+    if (rad <= 0.5) {
+        return composed;
+    }
+    // Rounded corners: blend back to the untouched pixels (`keep`, premultiplied like
+    // `composed`) outside a rounded-box SDF around the wordmark box.
+    let half = vec2<f32>(bw, bh) * 0.5;
+    let r = min(rad, min(half.x, half.y));
+    let c = p - (vec2<f32>(bx, by) + half);
+    let qb = abs(c) - (half - vec2<f32>(r));
+    let dist = length(max(qb, vec2<f32>(0.0))) + min(max(qb.x, qb.y), 0.0) - r;
+    let m = 1.0 - smoothstep(-0.5, 0.5, dist);
+    return mix(keep, composed, m);
 }

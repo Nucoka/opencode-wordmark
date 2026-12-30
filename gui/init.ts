@@ -46,8 +46,38 @@ const ROW: Record<string, RowMeta> = {
     title: "Вписывание",
     description: "Заполнить — заполнить рамку логотипа с обрезкой краёв (cover), Вместить — показать целиком (contain), Растянуть — растянуть на рамку.",
   },
+  zoom: {
+    id: "wm-zoom",
+    title: "Масштаб",
+    description: "Увеличивает или уменьшает картинку внутри рамки логотипа (%). В режиме «Заполнить» значения выше 100% сильнее обрезают края.",
+  },
+  offsetX: {
+    id: "wm-offset-x",
+    title: "Сдвиг ↔",
+    description: "Сдвигает картинку влево/вправо внутри рамки, в процентах от её ширины. Удобно подгонять обрезку в режиме «Заполнить».",
+  },
+  offsetY: {
+    id: "wm-offset-y",
+    title: "Сдвиг ↕",
+    description: "Сдвигает картинку вверх/вниз внутри рамки, в процентах от её высоты. Удобно подгонять обрезку в режиме «Заполнить».",
+  },
+  opacity: {
+    id: "wm-opacity",
+    title: "Прозрачность",
+    description: "Насколько картинка непрозрачная (%). Ниже 100% — картинка становится полупрозрачной, как фоновая.",
+  },
+  radius: {
+    id: "wm-radius",
+    title: "Скругление углов",
+    description: "Радиус углов рамки картинки в точках. 0 — прямыe углы, как у стандартного логотипа.",
+  },
   clear: { id: "wm-clear", title: "Убрать картинку", description: "Удаляет сохранённую картинку и возвращает стандартный логотип." },
   shader: { id: "wm-shader", title: "Шейдер", description: "Состояние WGSL-шейдера (нужен OpenCode Desktop с capability shaders)." },
+  presets: {
+    id: "wm-presets",
+    title: "Пресеты раскладки",
+    description: "Готовые сочетания настроек геометрии: вкладки приложения — боковые или верхние — и открыта ли левая панель. Выберите свой вариант в один клик.",
+  },
   layout: {
     id: "wm-layout",
     title: "Вкладки",
@@ -106,10 +136,12 @@ export default plugin.defineWindow((ctx) => {
 
   let shaderContribution: Contribution | null = null
   let shaderKey = ""
+  let shaderStructureKey = ""
   let windowSlept = false
   let imageSource = ""
   let imageId: ImageId | null = null
   let imageAnimated = false
+  let imageKind = ""
   let imageError = ""
   let imageToken = 0
   let picking = false
@@ -139,6 +171,7 @@ export default plugin.defineWindow((ctx) => {
     imageSource = source
     imageError = ""
     imageAnimated = false
+    imageKind = ""
     const token = ++imageToken
     releaseImage()
     if (!source) return
@@ -155,6 +188,19 @@ export default plugin.defineWindow((ctx) => {
             if (loaded) {
               imageId = loaded
               imageAnimated = isAnimatedGif(bytes)
+              imageKind =
+                bytes[0] === 0x89 && bytes[1] === 0x50
+                  ? "PNG"
+                  : bytes[0] === 0xff && bytes[1] === 0xd8
+                    ? "JPEG"
+                    : bytes[0] === 0x47 && bytes[1] === 0x49
+                      ? "GIF"
+                      : bytes[0] === 0x52 && bytes[3] === 0x46
+                        ? "WebP"
+                        : "картинка"
+              // The decode lands asynchronously; attach the shader once it is ready,
+              // not whenever the next unrelated event happens to fire.
+              watchImageReady(token, source)
             } else imageError = "Не удалось декодировать картинку"
           } catch (error) {
             imageError = `Ошибка загрузки: ${String(error)}`
@@ -172,11 +218,30 @@ export default plugin.defineWindow((ctx) => {
     )
   }
 
+  // Images decode off the UI thread: FromEncoded hands back a "loading" handle and nothing
+  // reports when it lands outside a render, so poll the state on the frame clock for a
+  // bounded while and attach the shader as soon as the picture is ready. This is what makes
+  // the picture appear on the draft page it was opened on, instead of whenever the next
+  // unrelated focus/route event happens to re-run syncShader.
+  function watchImageReady(token: number, source: string): void {
+    task.spawn(async () => {
+      for (let i = 0; i < 240; i++) {
+        if (token !== imageToken || imageSource !== source || !imageId) return
+        if (Images.State(imageId).status !== "loading") break
+        await task.wait(0.05)
+      }
+      if (token !== imageToken || imageSource !== source) return
+      syncShader()
+      changed.Fire()
+    })
+  }
+
   function withdrawShader(): void {
     if (!shaderContribution) return
     shaderContribution.Withdraw()
     shaderContribution = null
     shaderKey = ""
+    shaderStructureKey = ""
   }
 
   function syncShader(): void {
@@ -194,8 +259,18 @@ export default plugin.defineWindow((ctx) => {
     const clock = imageAnimated
     const key = `${id}|${settings.fit}|${clock ? 1 : 0}|${packed.join(",")}`
     if (shaderContribution && key === shaderKey) return
+    // The texture and the clock did not change — only the uniform values did (geometry
+    // sliders, fit, tuning). The live uniform block above already carries the new values,
+    // so keep the contribution instead of withdrawing and re-attaching (which flickered
+    // the picture on every slider tick).
+    const structureKey = `${id}|${clock ? 1 : 0}`
+    if (shaderContribution && uniformId && structureKey === shaderStructureKey) {
+      shaderKey = key
+      return
+    }
     withdrawShader()
     shaderKey = key
+    shaderStructureKey = structureKey
     shaderContribution = Shaders.SetWindowShader("content", {
       shader: shaderId,
       uniformId: uniformId ?? undefined,
@@ -287,19 +362,16 @@ export default plugin.defineWindow((ctx) => {
     void App.DeleteDataFileAsync(rel === IMPORTED_PNG ? IMPORTED_JPG : IMPORTED_PNG)
   }
 
-  // A window covered by another window sleeps: the host drops its window effects and the picture texture, so re-attach both on return.
-  function reattachWindowEffects(): void {
-    withdrawShader()
-    syncShader()
-  }
-
-  // Decodes the picture again; a fresh image id makes syncShader swap onto the new texture once it is ready.
+  // Decodes the picture again (the host may have dropped the texture while the window
+  // slept covered by another window). Withdraw first so the dead texture is never drawn,
+  // then reload; watchImageReady attaches the shader to the fresh texture once decoded.
   function refreshImage(): void {
-    if (!shaderContribution || !settings.source) return
+    if (!settings.source) return
+    withdrawShader()
     imageSource = ""
     releaseImage()
     syncImage()
-    if (imageId) syncShader()
+    syncShader()
   }
 
   saved.Changed.Connect((value) => {
@@ -313,9 +385,14 @@ export default plugin.defineWindow((ctx) => {
     changed.Fire()
   })
 
-  // Another window can invalidate the texture, so every focus gain reloads it; a covered window also lost its effects.
+  // A plain focus gain does not invalidate the texture — only a window that slept covered
+  // loses it (VisibilityChanged below). Reloading on every focus made the picture flicker
+  // whenever the user clicked back into the window, so reload only when the picture is not
+  // in a healthy loaded state, and otherwise just re-check the shader.
   ctx.FocusChanged.Connect((focused) => {
-    if (focused) refreshImage()
+    if (!focused || !settings.source) return
+    if (imageId !== null && Images.State(imageId).status === "loaded") syncShader()
+    else refreshImage()
   })
   App.VisibilityChanged.Connect((visible) => {
     if (!visible) {
@@ -324,9 +401,8 @@ export default plugin.defineWindow((ctx) => {
     }
     if (windowSlept) {
       windowSlept = false
-      reattachWindowEffects()
+      refreshImage()
     }
-    refreshImage()
   })
 
   ctx.Disposing.Connect(() => {
@@ -344,7 +420,10 @@ export default plugin.defineWindow((ctx) => {
     if (!settings.source) return "Картинка не выбрана — виден стандартный логотип"
     if (!imageId) return "Загрузка картинки…"
     const state = Images.State(imageId)
-    if (state.status === "loaded") return `Загружено: ${state.width ?? "?"}×${state.height ?? "?"}`
+    if (state.status === "loaded") {
+      const kind = imageAnimated ? "анимированный GIF" : imageKind || "картинка"
+      return `Загружено: ${state.width ?? "?"}×${state.height ?? "?"} · ${kind}`
+    }
     if (state.status === "failed") return `Ошибка загрузки: ${state.error ?? "нет данных"}`
     return "Загрузка…"
   }
@@ -409,6 +488,7 @@ export default plugin.defineWindow((ctx) => {
           max: number,
           step: number,
           onValue: (value: number) => void,
+          disabled = false,
         ): UiNode =>
           ui.settingsRow(
             meta,
@@ -419,11 +499,16 @@ export default plugin.defineWindow((ctx) => {
               step,
               showValue: true,
               w: 220,
+              disabled,
               onChange: H((event) => {
                 if (typeof event.numberValue === "number") onValue(event.numberValue)
               }),
             }),
           )
+
+        const applyPreset = (patch: Partial<Settings>): void => {
+          update((s) => ({ ...s, ...patch }))
+        }
 
         const shaderNote =
           shaderId === null
@@ -440,8 +525,17 @@ export default plugin.defineWindow((ctx) => {
                       ? "Готов — применится на экране новой сессии"
                       : "ждёт загрузку картинки"
 
+        const tuneDisabled = !current.enabled || !current.source
+        const previewFit = current.fit === "cover" ? "cover" : current.fit === "stretch" ? "fill" : "contain"
         const preview: UiNode = imageId
-          ? ui.image({ image: imageId, w: 288, h: 64, fit: "contain", radius: 6 })
+          ? ui.image({
+              image: imageId,
+              w: 288,
+              h: 64,
+              fit: previewFit,
+              radius: Math.min(current.radius, 24),
+              opacity: current.opacityPct / 100,
+            })
           : ui.text("—", { size: 12, color: "text-weak" })
 
         const imageRows: UiNode[] = [
@@ -470,6 +564,11 @@ export default plugin.defineWindow((ctx) => {
           ui.settingsRow(ROW.status, ui.text(imageStatusLabel(), { size: 12, color: "text-weak" })),
           ui.settingsRow(ROW.preview, preview),
           segmentedRow(ROW.fit, FIT_ITEMS, current.fit, (id) => update((s) => ({ ...s, fit: id as Fit }))),
+          sliderRow(ROW.zoom, current.zoomPct, 50, 250, 5, (value) => update((s) => ({ ...s, zoomPct: value })), tuneDisabled),
+          sliderRow(ROW.offsetX, current.offsetXPct, -40, 40, 1, (value) => update((s) => ({ ...s, offsetXPct: value })), tuneDisabled),
+          sliderRow(ROW.offsetY, current.offsetYPct, -40, 40, 1, (value) => update((s) => ({ ...s, offsetYPct: value })), tuneDisabled),
+          sliderRow(ROW.opacity, current.opacityPct, 10, 100, 5, (value) => update((s) => ({ ...s, opacityPct: value })), tuneDisabled),
+          sliderRow(ROW.radius, current.radius, 0, 48, 1, (value) => update((s) => ({ ...s, radius: value })), tuneDisabled),
           ui.settingsRow(
             ROW.clear,
             ui.button({
@@ -484,6 +583,29 @@ export default plugin.defineWindow((ctx) => {
         ]
 
         const geoRows: UiNode[] = [
+          ui.settingsRow(
+            ROW.presets,
+            ui.row({ gap: 8, align: "center" }, [
+              ui.button({
+                text: "Боковые + панель",
+                variant: "outline",
+                size: "small",
+                onPress: H(() => applyPreset({ layout: "side", sidebarOpen: true })),
+              }),
+              ui.button({
+                text: "Боковые без панели",
+                variant: "outline",
+                size: "small",
+                onPress: H(() => applyPreset({ layout: "side", sidebarOpen: false })),
+              }),
+              ui.button({
+                text: "Верхние вкладки",
+                variant: "outline",
+                size: "small",
+                onPress: H(() => applyPreset({ layout: "top" })),
+              }),
+            ]),
+          ),
           segmentedRow(ROW.layout, LAYOUT_ITEMS, current.layout, (id) =>
             update((s) => ({ ...s, layout: id as Settings["layout"] })),
           ),

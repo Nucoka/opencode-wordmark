@@ -45,6 +45,11 @@ test("parseSettings clamps geometry and accepts only imported sources", () => {
     topSlot: 80,
     debugBar: true,
     source: `wm-file:${IMPORTED_PNG}`,
+    zoomPct: 100,
+    offsetXPct: 0,
+    offsetYPct: 0,
+    opacityPct: 100,
+    radius: 0,
   })
   assert.equal(parseSettings({ source: "https://example.com/logo.png" }).source, "")
   assert.equal(parseSettings({ source: "wm-file:../secret.png" }).source, "")
@@ -73,6 +78,28 @@ test("packUniforms matches the draft layout on desktop", () => {
 
   const narrow = packUniforms(parseSettings({}), true)
   assert.deepEqual(narrow.slice(0, 4), [0, 55, 1, 8])
+})
+
+test("parseSettings clamps picture tuning and packUniforms carries it to slots 6..10", () => {
+  const clamped = parseSettings({ zoomPct: 9999, offsetXPct: -999, opacityPct: 0, radius: -3 })
+  assert.equal(clamped.zoomPct, 250)
+  assert.equal(clamped.offsetXPct, -40)
+  assert.equal(clamped.offsetYPct, 0)
+  assert.equal(clamped.opacityPct, 10)
+  assert.equal(clamped.radius, 0)
+
+  const packed = packUniforms(
+    parseSettings({ zoomPct: 150, offsetXPct: 10, offsetYPct: -20, opacityPct: 50, radius: 12 }),
+    false,
+  )
+  assert.deepEqual(packed.slice(6), [1.5, 0.1, -0.2, 0.5, 12])
+
+  // Defaults must reproduce the pre-tuning behaviour exactly: zoom 1, no shift, opaque, square.
+  assert.deepEqual(packUniforms(parseSettings({}), false).slice(6), [1, 0, 0, 1, 0])
+
+  const base = parseSettings({})
+  assert.equal(sameSettings(base, { ...base, radius: 4 }), false)
+  assert.equal(sameSettings(base, { ...base, zoomPct: 100 }), true)
 })
 
 test("powershellArgs encode the script as UTF-16LE base64", () => {

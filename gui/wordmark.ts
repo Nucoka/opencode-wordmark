@@ -9,6 +9,16 @@ export interface Settings {
   fit: Fit
   /** `wm-file:<relative plugin-data path>`, or `""` when no picture is chosen. */
   source: string
+  /** Picture scale inside the wordmark box, percent (50..250, default 100 = the fit mode's own size). */
+  zoomPct: number
+  /** Horizontal picture shift, percent of the box width (-40..40, default 0). */
+  offsetXPct: number
+  /** Vertical picture shift, percent of the box height (-40..40, default 0). */
+  offsetYPct: number
+  /** Picture opacity, percent (10..100, default 100). */
+  opacityPct: number
+  /** Corner radius of the picture box in pt (0..48, default 0 = square corners). */
+  radius: number
   /** Titlebar layout of the app: side tabs have a 36 pt row and a left sidebar, top tabs a 44 pt row. */
   layout: TabLayoutSetting
   sidebarOpen: boolean
@@ -24,6 +34,11 @@ export const DEFAULT_SETTINGS: Settings = {
   enabled: true,
   fit: "contain",
   source: "",
+  zoomPct: 100,
+  offsetXPct: 0,
+  offsetYPct: 0,
+  opacityPct: 100,
+  radius: 0,
   layout: "side",
   sidebarOpen: true,
   sidebarW: 240,
@@ -75,6 +90,11 @@ export function parseSettings(value: unknown): Settings {
     enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_SETTINGS.enabled,
     fit,
     source,
+    zoomPct: Math.round(clampNumber(raw.zoomPct, 50, 250, DEFAULT_SETTINGS.zoomPct)),
+    offsetXPct: Math.round(clampNumber(raw.offsetXPct, -40, 40, DEFAULT_SETTINGS.offsetXPct)),
+    offsetYPct: Math.round(clampNumber(raw.offsetYPct, -40, 40, DEFAULT_SETTINGS.offsetYPct)),
+    opacityPct: Math.round(clampNumber(raw.opacityPct, 10, 100, DEFAULT_SETTINGS.opacityPct)),
+    radius: Math.round(clampNumber(raw.radius, 0, 48, DEFAULT_SETTINGS.radius)),
     layout,
     sidebarOpen: typeof raw.sidebarOpen === "boolean" ? raw.sidebarOpen : DEFAULT_SETTINGS.sidebarOpen,
     sidebarW: Math.round(clampNumber(raw.sidebarW, 136, 640, DEFAULT_SETTINGS.sidebarW)),
@@ -88,6 +108,11 @@ export function sameSettings(a: Settings, b: Settings): boolean {
     a.enabled === b.enabled &&
     a.fit === b.fit &&
     a.source === b.source &&
+    a.zoomPct === b.zoomPct &&
+    a.offsetXPct === b.offsetXPct &&
+    a.offsetYPct === b.offsetYPct &&
+    a.opacityPct === b.opacityPct &&
+    a.radius === b.radius &&
     a.layout === b.layout &&
     a.sidebarOpen === b.sidebarOpen &&
     a.sidebarW === b.sidebarW &&
@@ -97,8 +122,10 @@ export function sameSettings(a: Settings, b: Settings): boolean {
 }
 
 /**
- * Parameters for `wordmark.wgsl` (`rune_param(0..7)`), in logical points:
- * main_x, panel top, panel side inset, panel bottom inset, fit code, debug-bar flag.
+ * Parameters for `wordmark.wgsl` (`rune_param(0..10)`): main_x, panel top, panel side inset,
+ * panel bottom inset, fit code, debug-bar flag (logical points), then picture zoom (factor),
+ * shift X/Y (box fractions), opacity (0..1) and corner radius (pt). The shader guards every
+ * newer slot so a host that only fills 0..7 degrades to the plain defaults.
  */
 export function packUniforms(settings: Settings, narrow: boolean): number[] {
   const side = settings.layout === "side" && !narrow
@@ -107,7 +134,19 @@ export function packUniforms(settings: Settings, narrow: boolean): number[] {
   const rowH = side ? 36 : 44
   const chromeTop = rowH + 1 + settings.topSlot
   const insetX = narrow ? 1 : 8
-  return [mainX, chromeTop, insetX, 8, FIT_CODE[settings.fit], settings.debugBar ? 1 : 0, 0, 0]
+  return [
+    mainX,
+    chromeTop,
+    insetX,
+    8,
+    FIT_CODE[settings.fit],
+    settings.debugBar ? 1 : 0,
+    settings.zoomPct / 100,
+    settings.offsetXPct / 100,
+    settings.offsetYPct / 100,
+    settings.opacityPct / 100,
+    settings.radius,
+  ]
 }
 
 /** True when the encoded image is a GIF carrying more than one frame, so the host plays it as an animation. */
