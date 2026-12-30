@@ -1,0 +1,11 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "opencode-wordmark"
+name = "Wordmark"
+version = "0.1.0"
+contract = "1.23"
+description = "Pick a picture and put it in place of the new-session wordmark (opencode logo) on the draft page."
+entry = "init.ts"
+capabilities = ["shaders", "process"]
+
+[[stores]]
+name = "settings"
